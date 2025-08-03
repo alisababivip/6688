@@ -1,0 +1,211 @@
+name: Deploy to Production (6688casino.com)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  DOMAIN: 6688casino.com
+  APP_NAME: 6688casino
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # Test job
+  test:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '18'
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Run linting
+      run: npm run lint
+
+    - name: Run type checking
+      run: npx tsc --noEmit
+
+    - name: Build application
+      run: npm run build
+      env:
+        NODE_ENV: production
+        API_URL: ${{ secrets.API_URL }}
+        STORAGE_URL: ${{ secrets.STORAGE_URL }}
+        SOCKET_URL: ${{ secrets.SOCKET_URL }}
+
+  # Build and Deploy job
+  deploy:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [test]
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Log in to Container Registry
+      uses: docker/login-action@v3
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Extract metadata
+      id: meta
+      uses: docker/metadata-action@v5
+      with:
+        images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+        tags: |
+          type=ref,event=branch
+          type=ref,event=pr
+          type=sha,prefix={{branch}}-
+          type=raw,value=latest,enable={{is_default_branch}}
+
+    - name: Build and push Docker image
+      uses: docker/build-push-action@v5
+      with:
+        context: .
+        file: ./Dockerfile.production
+        push: true
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        platforms: linux/amd64,linux/arm64
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+
+    - name: Create deployment package
+      run: |
+        mkdir -p deployment
+        cp docker-compose.production.yml deployment/
+        cp -r nginx deployment/
+        cp -r scripts deployment/
+        cp .env.production deployment/.env
+        tar -czf deployment.tar.gz deployment/
+
+    - name: Deploy to production server
+      uses: appleboy/ssh-action@v1.0.0
+      with:
+        host: ${{ secrets.PROD_HOST }}
+        username: ${{ secrets.PROD_USER }}
+        key: ${{ secrets.PROD_SSH_KEY }}
+        port: ${{ secrets.PROD_SSH_PORT || 22 }}
+        script: |
+          # Create application directory
+          sudo mkdir -p /opt/${{ env.APP_NAME }}
+          cd /opt/${{ env.APP_NAME }}
+          
+          # Backup current deployment
+          if [ -f docker-compose.production.yml ]; then
+            sudo docker-compose -f docker-compose.production.yml down --remove-orphans
+            sudo tar -czf backup-$(date +%Y%m%d-%H%M%S).tar.gz . || true
+          fi
+          
+          # Download and extract new deployment
+          sudo rm -rf deployment/
+          wget -O deployment.tar.gz "${{ secrets.DEPLOYMENT_URL }}" || curl -O "${{ secrets.DEPLOYMENT_URL }}"
+          sudo tar -xzf deployment.tar.gz
+          sudo cp -r deployment/* .
+          sudo rm -rf deployment/ deployment.tar.gz
+          
+          # Update environment variables
+          sudo tee .env.production > /dev/null <<EOF
+          NODE_ENV=production
+          API_URL=${{ secrets.API_URL }}
+          STORAGE_URL=${{ secrets.STORAGE_URL }}
+          SOCKET_URL=${{ secrets.SOCKET_URL }}
+          SOCKET_WALLET_URL=${{ secrets.SOCKET_WALLET_URL }}
+          SOCKET_GAME_URL=${{ secrets.SOCKET_GAME_URL }}
+          AUTHKEY=${{ secrets.AUTHKEY }}
+          GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
+          NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ secrets.STRIPE_PUBLISHABLE_KEY }}
+          STRIPE_SECRET_KEY=${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET=${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          TELEGRAM_BOT_ID=${{ secrets.TELEGRAM_BOT_ID }}
+          TELEGRAM_BOT_NAME=${{ secrets.TELEGRAM_BOT_NAME }}
+          EXCHANGE_RATE_KEY=${{ secrets.EXCHANGE_RATE_KEY }}
+          STREAM_CHAT_API_KEY=${{ secrets.STREAM_CHAT_API_KEY }}
+          STREAM_CHAT_API_SECRET=${{ secrets.STREAM_CHAT_API_SECRET }}
+          NAME=${{ env.APP_NAME }}
+          WALLET_CONNECT_PROJECT=${{ secrets.WALLET_CONNECT_PROJECT }}
+          GOOGLE_ANALYTICS_ID=${{ secrets.GOOGLE_ANALYTICS_ID }}
+          DOMAIN=${{ env.DOMAIN }}
+          NEXT_PUBLIC_DOMAIN=${{ env.DOMAIN }}
+          EOF
+          
+          # Deploy application
+          sudo chmod +x scripts/deploy.sh
+          sudo ./scripts/deploy.sh deploy
+          
+          # Verify deployment
+          sleep 30
+          curl -f -k https://localhost/health || exit 1
+
+    - name: Notify deployment status
+      uses: 8398a7/action-slack@v3
+      if: always()
+      with:
+        status: ${{ job.status }}
+        channel: '#deployments'
+        webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+        fields: repo,message,commit,author,action,eventName,ref,workflow
+        text: |
+          Deployment to ${{ env.DOMAIN }} completed with status: ${{ job.status }}
+          Commit: ${{ github.sha }}
+          Author: ${{ github.actor }}
+
+  # Security scan
+  security:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Run Trivy vulnerability scanner
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '.'
+        format: 'sarif'
+        output: 'trivy-results.sarif'
+
+    - name: Upload Trivy scan results to GitHub Security tab
+      uses: github/codeql-action/upload-sarif@v2
+      if: always()
+      with:
+        sarif_file: 'trivy-results.sarif'
+
+  # Performance monitoring
+  lighthouse:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [deploy]
+    
+    steps:
+    - name: Lighthouse CI Action
+      uses: treosh/lighthouse-ci-action@v10
+      with:
+        urls: |
+          https://${{ env.DOMAIN }}
+          https://${{ env.DOMAIN }}/games
+          https://${{ env.DOMAIN }}/promotions
+        configPath: './lighthouserc.json'
+        uploadArtifacts: true
+        temporaryPublicStorage: true

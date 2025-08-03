@@ -6,7 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "deploy:prod": "./scripts/deploy.sh deploy",
+    "deploy:quick": "./scripts/quick-deploy.sh",
+    "deploy:backup": "./scripts/deploy.sh backup",
+    "deploy:status": "./scripts/deploy.sh status",
+    "deploy:logs": "./scripts/deploy.sh logs",
+    "deploy:restart": "./scripts/deploy.sh restart"
   },
   "dependencies": {
     "@headlessui/react": "^1.7.14",
