@@ -7,10 +7,10 @@ RUN curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2
 WORKDIR /app  
 
 # Copy package.json and package-lock.json to the container
-COPY package.json ./
+COPY package.json package-lock.json ./
 
-# Install dependencies
-RUN yarn install --legacy-peer-deps
+# Install dependencies with legacy peer deps to avoid conflicts
+RUN npm ci --legacy-peer-deps
 
 # Copy the entire project to the container
 COPY . .
@@ -18,7 +18,7 @@ COPY . .
 COPY env.example .env
 
 # # Build
-RUN yarn build
+RUN npm run build
 
 RUN ls -l
 

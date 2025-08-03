@@ -23,7 +23,7 @@ docker-compose -f docker-compose.production.yml down --remove-orphans || true
 
 # Build and start new containers
 echo -e "${YELLOW}🔨 Building and starting containers...${NC}"
-docker-compose -f docker-compose.production.yml up -d --build
+docker-compose -f docker-compose.production.yml up -d --build --build-arg NPM_CONFIG_LEGACY_PEER_DEPS=true
 
 # Wait for services to start
 echo -e "${YELLOW}⏳ Waiting for services to start...${NC}"

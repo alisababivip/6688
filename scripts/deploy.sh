@@ -109,8 +109,8 @@ build_and_deploy() {
         error ".env.production file not found. Please create it with proper configuration"
     fi
     
-    # Build and start services
-    docker-compose -f "$DOCKER_COMPOSE_FILE" build --no-cache
+    # Build and start services with legacy peer deps
+    docker-compose -f "$DOCKER_COMPOSE_FILE" build --no-cache --build-arg NPM_CONFIG_LEGACY_PEER_DEPS=true
     docker-compose -f "$DOCKER_COMPOSE_FILE" up -d
     
     success "Application deployed successfully"
