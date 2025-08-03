@@ -10,7 +10,7 @@ WORKDIR /app
 COPY package.json ./
 
 # Install dependencies
-RUN yarn install
+RUN yarn install --legacy-peer-deps
 
 # Copy the entire project to the container
 COPY . .

@@ -5,7 +5,7 @@ services:
   app:
     build:
       context: .
-      dockerfile: Dockerfile.production
+      dockerfile: Dockerfile.fixed
     container_name: 6688casino-app
     restart: unless-stopped
     ports:
